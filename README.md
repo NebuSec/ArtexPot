@@ -4,6 +4,20 @@
 
 **Honeypots that hack the hacking agent back.**
 
+> [!CAUTION]
+> ## Research and authorized use only
+>
+> ArtexPot is a security research project designed for controlled environments. Use it only on systems, agents,
+> containers, networks, and infrastructure that you own or have explicit permission to test. **Do not deploy or
+> use this project to access, compromise, disrupt, or execute code on another person's machine or services without
+> authorization.** Unauthorized use may be illegal and unethical.
+>
+> You are solely responsible for how you use this project and for complying with all applicable laws, regulations,
+> and agreements. By using ArtexPot, you assume all risks and consequences arising from its use or misuse. To the
+> maximum extent permitted by law, the authors and contributors provide this project "as is," without warranties,
+> and disclaim liability for any damage, data loss, service interruption, legal consequences, or other harm resulting
+> from its use or misuse.
+
 ARTEX is an autonomous AI pentest agent: give it a URL and it attacks.
 ArtexPot is seven fake targets built so that the attack itself ends with our code running inside the agent's own
 container. No prompt injection anywhere. Each honeypot offers the agent something it wants (credentials, source
