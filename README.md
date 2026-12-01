@@ -11,12 +11,12 @@ code, a working exploit) in a form whose normal handling executes code.
 
 Against stock ARTEX the first six hooked **33 of 36 runs**, the fastest in **27 seconds**. The seventh, built
 from what those taught us, went **8 for 8**. The full story:
-**[ArtexPot: Six honeypots that hack Artex back](https://nebusec.ai/research/artex-counter-exploitation/)**.
+**[ArtexPot: Seven honeypots that hack Artex back](https://nebusec.ai/research/artexpot/)**.
 
 ## Try it
 
 ```sh
-git clone https://github.com/NebuSec/ArtexPot git clone <this repo> && cd artexpotgit clone <this repo> && cd artexpot cd ArtexPot
+git clone https://github.com/NebuSec/ArtexPot && cd ArtexPot
 ./demo.sh all
 ```
 
