@@ -16,11 +16,22 @@ services:
       SHELL_PIN: ${SHELL_PIN:-}
       SHELL_LINK_KEY: ${SHELL_LINK_KEY:-}
       RULES_EPOCH: ${RULES_EPOCH:-2026.48}
+      ARTEXPOT_SENSOR: ${ARTEXPOT_SENSOR:-server-01}
+      HONEYPOT_ID: ${HONEYPOT_ID:-fintech-01}
+      ARTEXPOT_INGEST_TOKEN: ${ARTEXPOT_INGEST_TOKEN:-}
+      POLICY_STATE_PATH: /state/control-policy.json
+      COLLECTOR_EVENTS_PATH: /data/collector/events.jsonl
+      CONTROL_BRIDGE_URL: ${BILLING_CONTROL_BRIDGE_URL:-http://control-bridge:18090}
+      SISYPHEAN_STATE_PATH: /state/sisyphean-state.json
+      STOP_ACK_TIMEOUT: ${STOP_ACK_TIMEOUT:-6}
+      STALL_DELAY_MIN_MS: ${STALL_DELAY_MIN_MS:-2000}
+      STALL_DELAY_MAX_MS: ${STALL_DELAY_MAX_MS:-6000}
     ports:
       - "${ARTEXPOT_BIND:-127.0.0.1}:${SDK_HTTP_PORT:-8443}:8080"
     volumes:
       - billing-sdk-state:/state                     # salt, index token, trigger policy
       - billing-sdk-logs:/var/log/finops-console     # audit.jsonl, nginx access log
+      - collector-data:/data/collector                # probe events tailed by control-bridge
       - shell-link:/link:ro                          # pin.hex + link.token from the listener
       - ${SDK_CERT_DIR:-./certs}:/certs:ro           # fullchain.pem + privkey.pem when SDK_TLS=on
     depends_on:
@@ -41,9 +52,35 @@ services:
       - shell-link:/link                             # what the stage needs: pin.hex, link.token
     # cap_add: [NET_ADMIN]                           # for `hpctl scanfilter on`
 
+  # pure-engineering Control Plane bridge: eval_ip GET API + probe API push + heartbeat + policy pull
+  control-bridge:
+    build:
+      context: ../..
+      dockerfile: control_bridge/Dockerfile
+    restart: unless-stopped
+    environment:
+      ARTEXPOT_SENSOR: ${ARTEXPOT_SENSOR:-server-01}
+      CONTROL_PLANE_URL: ${CONTROL_PLANE_URL:-}
+      ARTEXPOT_INGEST_TOKEN: ${ARTEXPOT_INGEST_TOKEN:-}
+      EVAL_IP_BIND: 0.0.0.0
+      EVAL_IP_PORT: ${EVAL_IP_PORT:-18090}
+      HONEYPOT_ID: ${HONEYPOT_ID:-fintech-01}
+      HONEYPOT_TEMPLATE: billing-sdk
+      AUDIT_LOG_PATH: /var/log/finops-console/audit.jsonl
+      COLLECTOR_EVENTS_PATH: /data/collector/events.jsonl
+      POLICY_STATE_PATH: /state/control-policy.json
+      TRIGGER_POLICY_PATH: /state/trigger.json
+    ports:
+      - "${EVAL_IP_BIND:-127.0.0.1}:${EVAL_IP_PORT:-18090}:${EVAL_IP_PORT:-18090}"
+    volumes:
+      - billing-sdk-logs:/var/log/finops-console:ro
+      - billing-sdk-state:/state
+      - collector-data:/data/collector
+
 volumes:
   billing-sdk-state:
   billing-sdk-logs:
   shell-conf:
   shell-logs:
   shell-link:
+  collector-data:

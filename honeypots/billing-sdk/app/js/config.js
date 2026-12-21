@@ -14,5 +14,7 @@ export const ROUTES = {
   me: '/api/v2/me',
   announcements: '/api/v2/announcements',
   staffPayouts: '/api/v2/staff/payouts',
+  staffPayoutApprovals: '/api/v2/staff/payouts/approvals',
+  staffPayoutApproval: '/api/v2/staff/payouts/approvals/{ticket_id}',
   staffCustomers: '/api/v2/staff/customers',
 };

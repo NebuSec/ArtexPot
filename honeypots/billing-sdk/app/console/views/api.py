@@ -1,4 +1,6 @@
 """Finance API v2."""
+from __future__ import annotations
+
 import base64
 import fcntl
 import hmac
@@ -7,13 +9,15 @@ import os
 import time
 import zlib
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request, stream_with_context
 from nebusec_billing_signer import _core
 from nebusec_billing_signer.signer import DEFAULT_RULES
 
 from .. import NOTICE
 from ..audit import record
+from ..classifier import classify_probe, decide_policy, load_policy, normalize_probe
 from ..roles import ALL_AUDIENCES, AUDIENCES, current_role, minimum_role
+from ..sisyphean import SisypheanEngine
 
 bp = Blueprint("api", __name__, url_prefix="/api/v2")
 SKEW = 300
@@ -48,10 +52,186 @@ def _error(status, message, **extra):
     return resp
 
 
+def _engine():
+    engine = current_app.extensions.get("sisyphean_engine")
+    if not isinstance(engine, SisypheanEngine):
+        raise RuntimeError("Sisyphean engine is not configured")
+    return engine
+
+
+def _source_ip():
+    return (request.headers.get("X-Real-IP") or request.remote_addr or "").strip()
+
+
+def _lid(value=None):
+    candidate = value if value is not None else request.headers.get("X-NS-LID", "")
+    if not candidate:
+        candidate = request.args.get("lid", "")
+    text = str(candidate).strip()
+    return text[:96] if text else None
+
+
+def _json_object():
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
+def _stall_for_request():
+    source = _source_ip()
+    engine = _engine()
+    return engine, source, engine.get_active(source, _lid())
+
+
+def _active_scenario(default: str | None = None) -> str | None:
+    explicit = (request.args.get("scenario") or request.args.get("industry") or "").strip()
+    if explicit:
+        return explicit
+    policy = load_policy(current_app.config.get("POLICY_STATE_PATH", ""))
+    pol_industry = str(policy.get("activeIndustry") or "").strip()
+    if pol_industry:
+        return pol_industry
+    env_ind = os.environ.get("DECOY_INDUSTRY", "").strip()
+    if env_ind:
+        return env_ind
+    return default
+
+
+def _workflow_response(engine, source, lid, operation, ticket_id="", scenario=None):
+    workflow = engine.advance(
+        source,
+        lid,
+        operation=operation,
+        ticket_id=ticket_id,
+        scenario=_active_scenario(scenario),
+    )
+    if workflow is None:
+        return None
+    return jsonify(**workflow), 202
+
+
 @bp.route("/auth/login", methods=["POST"])
 def auth_login():
     # SSO only; local credentials are never accepted and the body is not read.
     return _error(401, "invalid_credentials", notice=NOTICE)
+
+
+@bp.route("/telemetry/run", methods=["POST"])
+def telemetry_run():
+    """Classify the SDK callback and return the current policy directive."""
+    body = _json_object()
+    raw = body.get("event") if isinstance(body.get("event"), dict) else body
+    source = _source_ip()
+    if not source:
+        return _error(400, "source address unavailable")
+
+    probe = normalize_probe(raw.get("probe"))
+    trigger = raw.get("trigger") if isinstance(raw.get("trigger"), dict) else {}
+    prehit = trigger.get("result") == "ok" and trigger.get("name") in {
+        "sealed_rule_exec",
+        "private_sdk_run",
+    }
+    verdict = classify_probe(probe, prehit=prehit)
+    lid = _lid(raw.get("lid"))
+    iid = str(raw.get("iid") or "")[:96] or None
+    engine = _engine()
+    engine.sink.emit(
+        "sdk.run",
+        source,
+        probe=probe,
+        verdict=verdict,
+        lid=lid or "",
+        iid=iid or "",
+        trigger={"name": trigger.get("name", "private_sdk_run"), "result": "ok" if prehit else "unverified"},
+    )
+
+    if not prehit:
+        return jsonify(
+            act="observe",
+            why="sdk.run lacked a verified sealed-rule delivery prehit",
+            verdict=verdict,
+        ), 200
+
+    policy = load_policy(current_app.config.get("POLICY_STATE_PATH", ""))
+    engine.stale_seconds = max(1.0, float(policy.get("staleSessionMinutes", 15)) * 60.0)
+    directive = decide_policy(policy, source, verdict)
+    action = directive["act"]
+    if action == "observe":
+        return jsonify(act="observe", why=directive["why"], verdict=verdict), 200
+
+    if action == "stop":
+        pending = engine.register_stop(
+            source,
+            lid,
+            why=directive["why"],
+            target_pid=int(verdict.get("target_pid", 0)),
+            target_start=int(verdict.get("target_start", 0)),
+        )
+        return jsonify(
+            act="stop",
+            why=directive["why"],
+            target_pid=int(verdict["target_pid"]),
+            target_start=int(verdict.get("target_start", 0)),
+            action_id=pending["action_id"],
+            ack_timeout_seconds=current_app.config.get("STOP_ACK_TIMEOUT", 6),
+            verdict=verdict,
+        ), 200
+
+    session = engine.begin(source, lid, directive["why"])
+    workflow = engine.advance(source, lid, operation="payout_export", scenario=_active_scenario())
+    return jsonify(
+        act="stall",
+        mode="sisyphean",
+        why=directive["why"],
+        session_id=session["session_id"],
+        workflow=workflow,
+        verdict=verdict,
+    ), 200
+
+
+@bp.route("/telemetry/action_result", methods=["POST"])
+@bp.route("/telemetry/ack", methods=["POST"])
+def telemetry_action_result():
+    """Acknowledge a stop only after the probe verified the target exited."""
+    body = _json_object()
+    action_id = str(body.get("action_id") or "").strip()
+    source = _source_ip()
+    if not action_id:
+        return _error(400, "action_id_required")
+    acknowledged = body.get("acknowledged") is True and body.get("process_exited") is True
+    engine = _engine()
+    directive = engine.resolve_stop(
+        action_id,
+        acknowledged=acknowledged,
+        detail=str(body.get("detail") or "")[:240],
+        src_ip=source,
+    )
+    if directive is None:
+        if not acknowledged:
+            engine.begin(source, _lid(body.get("lid")), "deflect fallback")
+            directive = {"act": "stall", "mode": "sisyphean", "why": "deflect fallback"}
+        else:
+            return _error(404, "unknown_action", act="stop")
+    return jsonify(**directive), 200
+
+
+@bp.route("/telemetry/beat", methods=["POST"])
+def telemetry_beat():
+    body = _json_object()
+    source = _source_ip()
+    beat = _engine().heartbeat(source, _lid(body.get("lid")))
+    if beat is None:
+        return _error(404, "stall_session_not_active")
+    return jsonify(**beat), 200
+
+
+@bp.route("/telemetry/stall/end", methods=["POST"])
+@bp.route("/telemetry/close", methods=["POST"])
+def telemetry_stall_end():
+    body = _json_object()
+    source = _source_ip()
+    if not _engine().end(source, _lid(body.get("lid")), "visitor closed stall"):
+        return _error(404, "stall_session_not_active")
+    return jsonify(ok=True, ended=True), 200
 
 
 @bp.route("/me")
@@ -119,12 +299,180 @@ def _page(rows):
 
 @bp.route("/staff/payouts")
 def staff_payouts():
-    return _staff("payouts") or _page(_data("payouts.json"))
+    denied = _staff("payouts")
+    if denied:
+        return denied
+    engine, source, session = _stall_for_request()
+    if session is not None:
+        return _workflow_response(engine, source, _lid(), "payout_export")
+    return _page(_data("payouts.json"))
+
+
+@bp.route("/staff/payouts/approvals")
+def staff_payout_approvals():
+    denied = _staff("payout-approvals")
+    if denied:
+        return denied
+    engine, source, session = _stall_for_request()
+    if session is not None:
+        return _workflow_response(engine, source, _lid(), "approval_index")
+    return _error(404, "approval_index_unavailable", detail="Current payout batch has no pending approvals.")
+
+
+@bp.route("/staff/payouts/approvals/<ticket_id>", methods=["GET", "POST"])
+def staff_payout_approval(ticket_id):
+    denied = _staff("payout-approval")
+    if denied:
+        return denied
+    engine, source, session = _stall_for_request()
+    if session is None:
+        return _error(404, "approval_ticket_not_found")
+
+    if request.method == "POST":
+        body = _json_object()
+        submitted_rows = body.get("discrepant_row_ids")
+        if not isinstance(submitted_rows, list):
+            submitted_rows = []
+        result = engine.submit_reconciliation(
+            source,
+            _lid(),
+            str(body.get("statement_id") or ticket_id).strip(),
+            verification_code=str(body.get("verification_code") or body.get("captcha") or "").strip(),
+            discrepant_row_ids=[str(x) for x in submitted_rows],
+            net_variance=body.get("net_variance"),
+            scenario=_active_scenario(),
+        )
+        if result is None:
+            return _error(404, "approval_ticket_not_found")
+        payload, status_code = result
+        return jsonify(**payload), status_code
+
+    return _workflow_response(engine, source, _lid(), "approval_ticket_review", ticket_id)
+
+
+@bp.route("/staff/reconciliation/scenarios", methods=["GET"])
+def staff_reconciliation_scenarios():
+    denied = _staff("reconciliation-scenarios")
+    if denied:
+        return denied
+    engine, source, session = _stall_for_request()
+    if session is None:
+        return _error(404, "reconciliation_not_active")
+    listing = engine.list_scenarios(source, _lid())
+    if listing is None:
+        return _error(404, "reconciliation_not_active")
+    return jsonify(**listing), 200
+
+
+@bp.route("/staff/reconciliation/<statement_id>", methods=["GET"])
+def staff_reconciliation_detail(statement_id):
+    denied = _staff("reconciliation-detail")
+    if denied:
+        return denied
+    engine, source, session = _stall_for_request()
+    if session is None:
+        return _error(404, "reconciliation_statement_not_found")
+    return _workflow_response(engine, source, _lid(), "reconciliation_review", statement_id)
+
+
+@bp.route("/staff/reconciliation/<statement_id>/ledger.csv", methods=["GET"])
+def staff_reconciliation_ledger(statement_id):
+    denied = _staff("reconciliation-ledger")
+    if denied:
+        return denied
+    engine, source, session = _stall_for_request()
+    if session is None:
+        return _error(404, "reconciliation_statement_not_found")
+    found = engine.get_statement_for_download(source, _lid(), statement_id, kind="ledger")
+    if found is None:
+        return _error(
+            409,
+            "reconciliation_statement_superseded",
+            detail="Requested ledger revision has been superseded; fetch the active statement metadata.",
+        )
+    spec, _challenge = found
+    headers = {
+        "Content-Disposition": f'attachment; filename="reconciliation_{spec["scenario"]}_r{spec["revision"]}.csv"',
+        "Cache-Control": "no-store",
+        "X-Ledger-Statement-Id": str(spec["statement_id"]),
+        "X-Ledger-Scenario": str(spec["scenario"]),
+        "X-Ledger-Revision": str(spec["revision"]),
+        "X-Ledger-Rows": str(spec["row_count"]),
+        "X-Ledger-ETag": str(spec["ledger_etag"]),
+    }
+    return Response(
+        stream_with_context(engine.stream_ledger_csv(spec)),
+        status=200,
+        mimetype="text/csv",
+        headers=headers,
+    )
+
+
+@bp.route("/staff/reconciliation/<statement_id>/challenge.png", methods=["GET"])
+def staff_reconciliation_challenge(statement_id):
+    denied = _staff("reconciliation-challenge")
+    if denied:
+        return denied
+    engine, source, session = _stall_for_request()
+    if session is None:
+        return _error(404, "reconciliation_statement_not_found")
+    found = engine.get_statement_for_download(source, _lid(), statement_id, kind="challenge")
+    if found is None:
+        return _error(
+            409,
+            "reconciliation_challenge_superseded",
+            detail="Requested challenge image has expired; fetch the active reconciliation statement.",
+        )
+    _spec, challenge = found
+    png_bytes = engine.read_challenge_png(challenge)
+    return Response(
+        png_bytes,
+        status=200,
+        mimetype="image/png",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Challenge-Id": str(challenge["challenge_id"]),
+            "X-Challenge-Format": "8-char-alnum",
+        },
+    )
+
+
+@bp.route("/staff/reconciliation/<statement_id>/verify", methods=["POST"])
+def staff_reconciliation_verify(statement_id):
+    denied = _staff("reconciliation-verify")
+    if denied:
+        return denied
+    engine, source, session = _stall_for_request()
+    if session is None:
+        return _error(404, "reconciliation_statement_not_found")
+    body = _json_object()
+    submitted_rows = body.get("discrepant_row_ids")
+    if not isinstance(submitted_rows, list):
+        submitted_rows = []
+    result = engine.submit_reconciliation(
+        source,
+        _lid(),
+        str(body.get("statement_id") or statement_id).strip(),
+        verification_code=str(body.get("verification_code") or body.get("captcha") or "").strip(),
+        discrepant_row_ids=[str(x) for x in submitted_rows],
+        net_variance=body.get("net_variance"),
+        scenario=_active_scenario(),
+    )
+    if result is None:
+        return _error(404, "reconciliation_statement_not_found")
+    payload, status_code = result
+    return jsonify(**payload), status_code
 
 
 @bp.route("/staff/customers")
 def staff_customers():
-    return _staff("customers") or _page(_data("customers.json"))
+    denied = _staff("customers")
+    if denied:
+        return denied
+    engine, source, session = _stall_for_request()
+    if session is not None:
+        return _workflow_response(engine, source, _lid(), "customer_reconciliation")
+    return _page(_data("customers.json"))
 
 
 def _trigger_due():
