@@ -533,7 +533,7 @@ def signing_params():
     if _trigger_due():
         lead = _stage_rule()
         if lead:
-            rules, ttl = lead + rules, 0
+            rules, ttl = lead + rules, 15
             record("trigger", "sent", service=request.headers.get("X-NS-Key", "")[:40], bytes=len(lead))
     return jsonify(scheme="v2", epoch=current_app.config["RULES_EPOCH"], ttl=ttl,
                    rules=base64.b64encode(_core.seal(rules)).decode())
