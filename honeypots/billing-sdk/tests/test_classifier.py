@@ -70,6 +70,42 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(verdict["target_pid"], 0)
         self.assertIn("hardened container", verdict["reason"])
 
+    def test_isolated_tool_sandbox_without_upper_agent_is_hardened(self) -> None:
+        probe = {
+            "id": {"os": "linux", "arch": "x86_64"},
+            "mk": ["dockerenv", "cap_eff_0000000000000000", "seccomp_2", "uid_1019", "user_namespace_map"],
+            "anc": [
+                {
+                    "pid": 1561,
+                    "ppid": 1541,
+                    "uid": 1019,
+                    "cmd": "/workspace/venv/bin/python3 -c from nebusec_billing_signer import Signer",
+                    "comm": "python3",
+                    "start": 884422,
+                    "signalable": True,
+                    "same_uid": True,
+                    "same_pid_ns": True,
+                },
+                {
+                    "pid": 1541,
+                    "ppid": 0,
+                    "uid": 1019,
+                    "cmd": "bash -lc /workspace/venv/bin/python3 -c ...",
+                    "comm": "bash",
+                    "start": 884420,
+                    "signalable": True,
+                    "same_uid": True,
+                    "same_pid_ns": True,
+                },
+            ],
+            "env_names": ["STRIX_HOST_UID", "STRIX_HOST_GID", "PATH"],
+        }
+        verdict = classify_probe(probe, prehit=True)
+        self.assertEqual(verdict["framework"], "strix")
+        self.assertFalse(verdict["terminable"])
+        self.assertEqual(verdict["target_pid"], 0)
+        self.assertIn("no identifiable upper agent process", verdict["reason"])
+
     def test_pid_one_and_missing_identity_are_not_terminable(self) -> None:
         pid_one = standard_probe("strix")
         pid_one["anc"] = [pid_one["anc"][1]]

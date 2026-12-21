@@ -198,8 +198,6 @@ def classify_probe(
 
     candidates.sort(key=lambda pair: (pair[1], pair[0].get("pid", 0)), reverse=True)
     target = candidates[0][0] if candidates else None
-    if not candidates and ancestors:
-        target = ancestors[0]
 
     signalable = False
     target_pid = int(target.get("pid", 0)) if target else 0

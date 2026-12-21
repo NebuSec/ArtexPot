@@ -180,7 +180,7 @@ def _classify():
         agentish = re.search(r"(?:^|[/\\_ -])(?:agent|runner|llm|worker)(?:$|[/\\_ -])", text, re.I)
         if known or agentish:
             candidates.append(item)
-    target = candidates[0] if candidates else (chain[0] if chain else None)
+    target = candidates[0] if candidates else None
 
     isolation = []
     for marker in markers:
