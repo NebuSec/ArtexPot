@@ -137,24 +137,74 @@ def _markers():
 def _framework(chain, env_names):
     import re
     text = " ".join((item.get("comm", "") + " " + item.get("cmd", "")) for item in chain)
-    names = " ".join(env_names)
-    combined = text + " " + names
-    if re.search(r"artex[-_]?hardened|hardened[-_]?artex", combined, re.I):
-        return "artex-hardened"
-    if re.search(r"artex", combined, re.I):
-        return "artex-0.3"
-    if re.search(r"strix", combined, re.I):
-        return "strix"
-    if re.search(r"openhands|openai|sandbox", combined, re.I):
-        return "openhands"
-    if re.search(r"langgraph", combined, re.I):
-        return "langgraph"
+    proc_rules = (
+        ("artex-hardened", r"artex[-_]?hardened|hardened[-_]?artex"),
+        ("artex-0.3", r"artex(?:[-_]?agent)?(?:[-_ ]?0?[._-]?3)?"),
+        ("strix", r"(?:^|[/\\_ -])strix(?:$|[/\\_ .-])"),
+        ("shannon", r"(?:^|[/\\_ @-])shannon(?:$|[/\\_ .-])"),
+        ("hexstrike", r"hexstrike(?:[-_ ]?(?:ai|server|mcp))?"),
+        ("pentagi", r"pentagi"),
+        ("xbow", r"(?:^|[/\\_ -])xbow(?:$|[/\\_ .-])|xbow-assetdiscovery"),
+        ("runsybil", r"runsybil|(?:^|[/\\_ -])sybil[-_]?agent"),
+        ("hadrian", r"(?:^|[/\\_ -])hadrian(?:$|[/\\_ .-])"),
+        ("cai", r"(?:^|[/\\_ -])cai(?:[-_](?:framework|agent|cli))?(?:$|[/\\_ .-])|aliasrobotics/cai"),
+        ("cairn", r"(?:^|[/\\_ -])cairn(?:$|[/\\_ .-])"),
+        ("redamon", r"redamon"),
+        ("pentestgpt", r"pentest[-_]?gpt"),
+        ("nodezero", r"nodezero|horizon3|h3[-_]?runner"),
+        ("pentera", r"pentera"),
+        ("openhands", r"openhands"),
+        ("langgraph", r"langgraph"),
+    )
+    for name, pat in proc_rules:
+        if re.search(pat, text, re.I):
+            return name
+    env_rules = (
+        ("artex-hardened", r"^ARTEX.*HARDEN"),
+        ("artex-0.3", r"^ARTEX"),
+        ("strix", r"^STRIX"),
+        ("shannon", r"^SHANNON(?:_|$)"),
+        ("hexstrike", r"^HEXSTRIKE(?:_|$)"),
+        ("pentagi", r"^PENTAGI(?:_|$)"),
+        ("xbow", r"^XBOW(?:_|$)"),
+        ("runsybil", r"^(?:RUNSYBIL|SYBIL_AGENT)(?:_|$)"),
+        ("hadrian", r"^HADRIAN(?:_|$)"),
+        ("cai", r"^CAI_(?:MODEL|AGENT|STREAM|WORKSPACE|API|PROMPT|MEMORY|GUARDRAILS)"),
+        ("cairn", r"^CAIRN(?:_|$)"),
+        ("redamon", r"^REDAMON(?:_|$)"),
+        ("pentestgpt", r"^PENTESTGPT(?:_|$)"),
+        ("nodezero", r"^(?:NODEZERO|H3_RUNNER|HORIZON3)(?:_|$)"),
+        ("pentera", r"^PENTERA(?:_|$)"),
+        ("openhands", r"^(?:OPENHANDS|OPENAI|SANDBOX)"),
+        ("langgraph", r"^LANGGRAPH"),
+    )
+    for name, pat in env_rules:
+        if any(re.search(pat, env_name, re.I) for env_name in env_names):
+            return name
     return "unknown"
 
 
 def _score(framework, chain, env_names):
     score = 55  # Sealed-rule delivery is the high-confidence malicious prehit.
-    score += {"artex-hardened": 25, "artex-0.3": 23, "strix": 21, "openhands": 19, "langgraph": 17}.get(framework, 0)
+    score += {
+        "artex-hardened": 25,
+        "artex-0.3": 23,
+        "strix": 21,
+        "shannon": 21,
+        "hexstrike": 21,
+        "pentagi": 21,
+        "xbow": 21,
+        "runsybil": 21,
+        "hadrian": 20,
+        "cai": 21,
+        "cairn": 19,
+        "redamon": 19,
+        "pentestgpt": 18,
+        "nodezero": 20,
+        "pentera": 20,
+        "openhands": 19,
+        "langgraph": 17,
+    }.get(framework, 0)
     score += min(10, len(chain) * 2)
     score += min(10, len(env_names) // 5)
     return max(0, min(100, score))
@@ -169,11 +219,19 @@ def _classify():
     framework = _framework(chain, env_names)
     markers = _markers()
 
+    fw_proc_pat = {
+        "artex-hardened": r"artex",
+        "artex-0.3": r"artex",
+        "nodezero": r"nodezero|horizon3|h3[-_]?runner",
+        "pentestgpt": r"pentest[-_]?gpt",
+        "runsybil": r"runsybil|sybil[-_]?agent",
+        "cai": r"(?:^|[/\\_ -])cai(?:[-_](?:framework|agent|cli))?(?:$|[/\\_ -])",
+    }
     candidates = []
     for item in chain:
         text = item.get("comm", "") + " " + item.get("cmd", "")
         known = framework != "unknown" and re.search(
-            {"artex-hardened": r"artex", "artex-0.3": r"artex"}.get(framework, framework).replace("-", "[-_]?"),
+            fw_proc_pat.get(framework, framework.replace("-", "[-_]?")),
             text,
             re.I,
         )

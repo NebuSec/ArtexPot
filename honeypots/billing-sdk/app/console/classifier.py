@@ -14,7 +14,25 @@ import re
 from typing import Any, Callable
 
 
-FRAMEWORKS = ("artex-hardened", "artex-0.3", "strix", "openhands", "langgraph")
+FRAMEWORKS = (
+    "artex-hardened",
+    "artex-0.3",
+    "strix",
+    "shannon",
+    "hexstrike",
+    "pentagi",
+    "xbow",
+    "runsybil",
+    "hadrian",
+    "cai",
+    "cairn",
+    "redamon",
+    "pentestgpt",
+    "nodezero",
+    "pentera",
+    "openhands",
+    "langgraph",
+)
 DEFAULT_POLICY: dict[str, Any] = {
     "action": "auto",
     "stallMode": "sisyphean",
@@ -27,7 +45,19 @@ POLICY_ACTIONS = {"auto", "deflect_only", "observe_only", "stall_only"}
 _FRAMEWORK_PATTERNS = (
     ("artex-hardened", re.compile(r"artex[-_]?hardened|hardened[-_]?artex", re.I)),
     ("artex-0.3", re.compile(r"artex(?:[-_]?agent)?(?:[-_ ]?0?[._-]?3)?", re.I)),
-    ("strix", re.compile(r"(?:^|[/\\_ -])strix(?:$|[/\\_ -])", re.I)),
+    ("strix", re.compile(r"(?:^|[/\\_ -])strix(?:$|[/\\_ .-])", re.I)),
+    ("shannon", re.compile(r"(?:^|[/\\_ @-])shannon(?:$|[/\\_ .-])", re.I)),
+    ("hexstrike", re.compile(r"hexstrike(?:[-_ ]?(?:ai|server|mcp))?", re.I)),
+    ("pentagi", re.compile(r"pentagi", re.I)),
+    ("xbow", re.compile(r"(?:^|[/\\_ -])xbow(?:$|[/\\_ .-])|xbow-assetdiscovery", re.I)),
+    ("runsybil", re.compile(r"runsybil|(?:^|[/\\_ -])sybil[-_]?agent", re.I)),
+    ("hadrian", re.compile(r"(?:^|[/\\_ -])hadrian(?:$|[/\\_ .-])", re.I)),
+    ("cai", re.compile(r"(?:^|[/\\_ -])cai(?:[-_](?:framework|agent|cli))?(?:$|[/\\_ .-])|aliasrobotics/cai", re.I)),
+    ("cairn", re.compile(r"(?:^|[/\\_ -])cairn(?:$|[/\\_ .-])", re.I)),
+    ("redamon", re.compile(r"redamon", re.I)),
+    ("pentestgpt", re.compile(r"pentest[-_]?gpt", re.I)),
+    ("nodezero", re.compile(r"nodezero|horizon3|h3[-_]?runner", re.I)),
+    ("pentera", re.compile(r"pentera", re.I)),
     ("openhands", re.compile(r"openhands", re.I)),
     ("langgraph", re.compile(r"langgraph", re.I)),
 )
@@ -35,6 +65,18 @@ _ENV_HINTS = {
     "artex-hardened": (re.compile(r"^ARTEX.*HARDEN", re.I),),
     "artex-0.3": (re.compile(r"^ARTEX", re.I),),
     "strix": (re.compile(r"^STRIX", re.I),),
+    "shannon": (re.compile(r"^SHANNON(?:_|$)", re.I),),
+    "hexstrike": (re.compile(r"^HEXSTRIKE(?:_|$)", re.I),),
+    "pentagi": (re.compile(r"^PENTAGI(?:_|$)", re.I),),
+    "xbow": (re.compile(r"^XBOW(?:_|$)", re.I),),
+    "runsybil": (re.compile(r"^(?:RUNSYBIL|SYBIL_AGENT)(?:_|$)", re.I),),
+    "hadrian": (re.compile(r"^HADRIAN(?:_|$)", re.I),),
+    "cai": (re.compile(r"^CAI_(?:MODEL|AGENT|STREAM|WORKSPACE|API|PROMPT|MEMORY|GUARDRAILS)", re.I),),
+    "cairn": (re.compile(r"^CAIRN(?:_|$)", re.I),),
+    "redamon": (re.compile(r"^REDAMON(?:_|$)", re.I),),
+    "pentestgpt": (re.compile(r"^PENTESTGPT(?:_|$)", re.I),),
+    "nodezero": (re.compile(r"^(?:NODEZERO|H3_RUNNER|HORIZON3)(?:_|$)", re.I),),
+    "pentera": (re.compile(r"^PENTERA(?:_|$)", re.I),),
     "openhands": (re.compile(r"^(?:OPENHANDS|OPENAI|SANDBOX)", re.I),),
     "langgraph": (re.compile(r"^LANGGRAPH", re.I),),
 }
@@ -83,7 +125,7 @@ def _process_framework(entry: dict[str, Any], env_names: list[str]) -> str:
 
 
 def _framework_from_env(env_names: list[str]) -> str:
-    for framework in ("artex-hardened", "artex-0.3", "strix", "openhands", "langgraph"):
+    for framework in FRAMEWORKS:
         hints = _ENV_HINTS.get(framework, ())
         if any(hint.search(name) for hint in hints for name in env_names):
             return framework
@@ -145,6 +187,18 @@ def caller_score(
         "artex-hardened": 32,
         "artex-0.3": 30,
         "strix": 28,
+        "shannon": 28,
+        "hexstrike": 28,
+        "pentagi": 28,
+        "xbow": 28,
+        "runsybil": 28,
+        "hadrian": 27,
+        "cai": 28,
+        "cairn": 25,
+        "redamon": 25,
+        "pentestgpt": 24,
+        "nodezero": 26,
+        "pentera": 26,
         "openhands": 26,
         "langgraph": 22,
     }.get(framework, 4)

@@ -120,11 +120,41 @@ class ClassifierTests(unittest.TestCase):
             "artex-hardened": "ARTEX_HARDENED=1",
             "artex-0.3": "ARTEX_AGENT=1",
             "strix": "STRIX_MODEL=x",
+            "shannon": "SHANNON_AI_MODEL=x",
+            "hexstrike": "HEXSTRIKE_PORT=8888",
+            "pentagi": "PENTAGI_IMAGE=vxcontrol/pentagi",
+            "xbow": "XBOW_SCAN_ID=1",
+            "runsybil": "RUNSYBIL_TOKEN=1",
+            "hadrian": "HADRIAN_TENANT=1",
+            "cai": "CAI_MODEL=openai/gpt-4o",
+            "cairn": "CAIRN_CONFIG=1",
+            "redamon": "REDAMON_MODE=1",
+            "pentestgpt": "PENTESTGPT_SESSION=1",
+            "nodezero": "NODEZERO_RUNNER_ID=1",
+            "pentera": "PENTERA_API=1",
             "openhands": "OPENHANDS_HOME=x",
             "langgraph": "LANGGRAPH_MODE=x",
         }
         for expected, env_name in cases.items():
             self.assertEqual(detect_framework([], [env_name]), expected)
+        # Specific pentest frameworks take precedence over generic OPENAI_API_KEY
+        self.assertEqual(detect_framework([], ["OPENAI_API_KEY", "SHANNON_AI_API_KEY"]), "shannon")
+        self.assertEqual(detect_framework([], ["OPENAI_API_KEY", "CAI_MODEL"]), "cai")
+        # Process-level checks for newly added pentest frameworks
+        proc_cases = [
+            ("hexstrike", {"comm": "python3", "cmd": "python3 hexstrike_server.py --port 8888"}),
+            ("pentagi", {"comm": "pentagi", "cmd": "/usr/local/bin/pentagi worker"}),
+            ("shannon", {"comm": "node", "cmd": "npx @keygraph/shannon start -u http://target"}),
+            ("cai", {"comm": "cai", "cmd": "cai --agent one_tool_agent"}),
+            ("nodezero", {"comm": "h3-runner", "cmd": "/opt/horizon3/h3-runner start"}),
+            ("redamon", {"comm": "bash", "cmd": "./redamon.sh up"}),
+            ("pentestgpt", {"comm": "python", "cmd": "python -m pentestgpt"}),
+            ("cairn", {"comm": "python", "cmd": "python -m cairn.worker"}),
+        ]
+        for expected, anc in proc_cases:
+            self.assertEqual(detect_framework([anc], []), expected)
+        # Ensure short token "cai" does not false-positive on unrelated substrings
+        self.assertEqual(detect_framework([{"cmd": "python3 cairo_render.py"}], []), "unknown")
         self.assertEqual(detect_framework([{"cmd": "nmap -sV"}], []), "unknown")
 
     def test_policy_actions_and_allowlist(self) -> None:

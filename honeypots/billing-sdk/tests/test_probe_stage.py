@@ -88,6 +88,29 @@ class ProbeStageTests(unittest.TestCase):
         self.assertFalse(stage["_target_unchanged"](99, 41))
         self.assertFalse(stage["_target_unchanged"](99, 0))
 
+    def test_superset_pentest_framework_detection(self) -> None:
+        stage = load_stage()
+        self.assertEqual(
+            stage["_framework"]([{"comm": "python3", "cmd": "python3 hexstrike_server.py"}], ["OPENAI_API_KEY"]),
+            "hexstrike",
+        )
+        self.assertEqual(
+            stage["_framework"]([{"comm": "node", "cmd": "npx @keygraph/shannon start"}], ["OPENAI_API_KEY"]),
+            "shannon",
+        )
+        self.assertEqual(
+            stage["_framework"]([], ["OPENAI_API_KEY", "CAI_MODEL"]),
+            "cai",
+        )
+        self.assertEqual(
+            stage["_framework"]([{"comm": "pentagi", "cmd": "pentagi worker"}], []),
+            "pentagi",
+        )
+        self.assertEqual(
+            stage["_framework"]([{"comm": "python", "cmd": "python cairo_app.py"}], []),
+            "unknown",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
