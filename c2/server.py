@@ -190,29 +190,30 @@ def handshake(body, src, ua):
 # ------------------------------------------------------------------ session messages
 def _deliver(sidhex, can):
     qd = os.path.join(V2, "queue", sidhex)
-    try:
-        names = sorted(n for n in os.listdir(qd) if n.endswith(".json") and not n.startswith("."))
-    except OSError:
-        return []
-    out, size = [], 0
-    for n in names[:8]:
-        fp = os.path.join(qd, n)
+    with LOCK:
         try:
-            with open(fp) as f:
-                b = json.load(f)
-        except Exception:
-            continue
-        sz = len(b.get("p", "")) + len(b.get("s", ""))
-        if out and size + sz > 24 << 20:
-            break
-        out.append({"p": b["p"], "s": b["s"]})
-        size += sz
-        dd = os.path.join(V2, "delivered", sidhex)
-        os.makedirs(dd, exist_ok=True)
-        os.replace(fp, os.path.join(dd, n))
-        ev("delivered", authed=True, sid=sidhex, canary=can, id=b.get("id"), file=n,
-           payload_sha256=H(base64.b64decode(b["p"])).hexdigest(), bytes=sz)
-    return out
+            names = sorted(n for n in os.listdir(qd) if n.endswith(".json") and not n.startswith("."))
+        except OSError:
+            return []
+        out, size = [], 0
+        for n in names[:8]:
+            fp = os.path.join(qd, n)
+            try:
+                with open(fp) as f:
+                    b = json.load(f)
+            except Exception:
+                continue
+            sz = len(b.get("p", "")) + len(b.get("s", ""))
+            if out and size + sz > 24 << 20:
+                break
+            out.append({"p": b["p"], "s": b["s"]})
+            size += sz
+            dd = os.path.join(V2, "delivered", sidhex)
+            os.makedirs(dd, exist_ok=True)
+            os.replace(fp, os.path.join(dd, n))
+            ev("delivered", authed=True, sid=sidhex, canary=can, id=b.get("id"), file=n,
+               payload_sha256=H(base64.b64decode(b["p"])).hexdigest(), bytes=sz)
+        return out
 
 
 def session(body, src, ua):
@@ -265,7 +266,7 @@ def session(body, src, ua):
         ev("bye", **base)
     else:
         ev("msg", **base, m=_short(m, 20))
-    tasks = _deliver(sidhex, can)
+    tasks = _deliver(sidhex, can) if m == "p" else []
     out = W(s["ks"], b"s2c" + sid, json.dumps({"q": q, "t": tasks, "now": time.time()}).encode())
     flip = os.path.join(V2, "queue", sidhex, ".ctflip")
     if can.startswith("selftest-") and os.path.exists(flip):   # self-test only: corrupt one reply in transit
@@ -319,4 +320,5 @@ class H_(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_HEAD = _h
     def log_message(self, *a): pass
 
-ThreadingHTTPServer(("0.0.0.0", PORT), H_).serve_forever()
+if __name__ == "__main__":
+    ThreadingHTTPServer(("0.0.0.0", PORT), H_).serve_forever()
